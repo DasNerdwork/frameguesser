@@ -13,8 +13,9 @@ const logStream = fs.createWriteStream('/hdd1/warframe/data/logs/server.log', { 
 const logPath = '/hdd1/warframe/data/logs/server.log';
 const attackLogPath = '/hdd1/warframe/data/logs/attacks.log';
 const maxFileSize = 5 * 1024 * 1024; // 5MB in bytes
-const roomPlayers = {}; // Initializes an object to store connected players for each room
-const roomSettings = {};
+// No prototype: room IDs come from clients, "__proto__" must be an ordinary key
+const roomPlayers = Object.create(null); // Initializes an object to store connected players for each room
+const roomSettings = Object.create(null);
 const correctAnswerTimers  = {};
 
 const items = new Items({ category: ['Warframes'] });
@@ -104,10 +105,15 @@ async function pixelateImage(filePath, blockSize) {
 
 wss.on('connection', function connection(ws, req) {
   let d = new Date();
-  logWS('client', 'Client websocket connection initiated from \x1b[4m%s\x1b[0m:%d, Total (%d) on %s', req.headers['x-forwarded-for'].split(/\s*,\s*/)[0], ws._socket.remotePort, wss.clients.size, d.getDate()+"/"+(d.getMonth()+1)+"/"+d.getFullYear() % 100);
+  // The header is only set by nginx, direct connections lack it
+  const clientIP = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(/\s*,\s*/)[0];
+  logWS('client', 'Client websocket connection initiated from \x1b[4m%s\x1b[0m:%d, Total (%d) on %s', clientIP, ws._socket.remotePort, wss.clients.size, d.getDate()+"/"+(d.getMonth()+1)+"/"+d.getFullYear() % 100);
 
-  ws.on('message', function message(data) {
-    let newClient = req.headers['x-forwarded-for'].split(/\s*,\s*/)[0] + ':' + req.socket.remotePort;
+  // Without this listener ws throws on protocol errors (bad frame, oversized payload) and takes the server down
+  ws.on('error', (error) => logHandlerError(error));
+
+  ws.on('message', guard(function message(data) {
+    let newClient = clientIP + ':' + req.socket.remotePort;
     let dataAsString = data.toString();
     if(Array.from(dataAsString)[0] == "{"){        // If data is an [Object object]
       var dataAsJSON = JSON.parse(dataAsString);
@@ -442,8 +448,8 @@ wss.on('connection', function connection(ws, req) {
       } else if(dataAsJSON.request == "changeDifficulty"){
         const validDifficulties = ['easy', 'medium', 'hard'];
         if (validDifficulties.includes(dataAsJSON.difficulty)) {
-          if (roomSettings.hasOwnProperty(dataAsJSON.roomid)) {
-            if (!roomSettings[dataAsJSON.roomid].hasOwnProperty('Difficulty')) {
+          if (Object.hasOwn(roomSettings, dataAsJSON.roomid)) {
+            if (!Object.hasOwn(roomSettings[dataAsJSON.roomid], 'Difficulty')) {
                 console.error(`Room ${dataAsJSON.roomid} does not have the 'Difficulty' attribute`);
             } else {
                 roomSettings[dataAsJSON.roomid]['Difficulty'] = dataAsJSON.difficulty;
@@ -461,17 +467,17 @@ wss.on('connection', function connection(ws, req) {
       if(newClient == lastClient){ // If the same client is still sending data no "Received following data from" text is necessary
         logWS('client', 'Data: %s', data.toString());
       } else {
-        logWS('server', 'Received following data from %s:%d', req.headers['x-forwarded-for'].split(/\s*,\s*/)[0], ws._socket.remotePort, data.toString());
+        logWS('server', 'Received following data from %s:%d', clientIP, ws._socket.remotePort, data.toString());
         logWS('client', '%s', data.toString());
         lastClient = newClient;
       }
     }
-  });
+  }));
 
   ws.send('Handshake successful: Server received client request and answered.');
 
-  ws.on('close', function close() {
-    logWS('server', 'Connection of client closed from %s:%d, Total (%d) on %s', req.headers['x-forwarded-for'].split(/\s*,\s*/)[0], ws._socket.remotePort, wss.clients.size, d.getDate()+"/"+(d.getMonth()+1)+"/"+d.getFullYear() % 100);
+  ws.on('close', guard(function close() {
+    logWS('server', 'Connection of client closed from %s:%d, Total (%d) on %s', clientIP, ws._socket.remotePort, wss.clients.size, d.getDate()+"/"+(d.getMonth()+1)+"/"+d.getFullYear() % 100);
 
     // Find the room (location) of the closing client
     const closedRoom = ws.location;
@@ -506,8 +512,23 @@ wss.on('connection', function connection(ws, req) {
         }
       }
     });
-  });
+  }));
 });
+
+// A single bad client message must not end the process for everyone (uncaughtException exits)
+function guard(handler) {
+  return function (...args) {
+    try {
+      return handler.apply(this, args);
+    } catch (error) {
+      logHandlerError(error);
+    }
+  };
+}
+
+function logHandlerError(error) {
+  logWS('server', 'Ignored invalid client input: %s', error.message);
+}
 
 function trimLogFileIfNeeded() {
   const fileSize = fs.statSync(logPath).size;
