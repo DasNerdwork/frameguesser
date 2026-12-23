@@ -65,7 +65,6 @@ if(isset($_COOKIE['playername'])){
             <?php } else if(isset($_SESSION['user']['username'])){ ?>
             <div class="flex justify-center items-center px-4 mt-[3px]">
                 <a href="https://clashscout.com/settings">
-                    <img width="32" height="32" src="/clashapp/data/misc/profile-icon.avif?version= <?= md5_file("/hdd1/clashapp/data/misc/profile-icon.avif") ?>" class="align-middle mr-2.5 no-underline inline-flex" alt="The sandard profile icon if no league of legends account is connected">
                     <?php echo '<span id="highlighter" class="hover:text-[#fff] hover:underline decoration-2 active:text-[#ddd]" style="text-decoration-skip-ink: none;">'.$_SESSION['user']['username'].'</span></a>'; ?> 
             </div>
             <?php } ?>
@@ -79,6 +78,7 @@ if(isset($_COOKIE['playername'])){
                     <option value="de_DE" <?= (isset($_COOKIE["lang"]) && $_COOKIE["lang"] == "de_DE") ? "selected disabled hidden" : ""; ?>>Deutsch</option>
                 </select>
             </div>
+            <a href="<?= isset($_SESSION['user']['username']) ? '/logout' : '/login' ?>" class="flex items-center px-4 hover:underline"><?= isset($_SESSION['user']['username']) ? 'Logout' : 'Login' ?></a>
             <div id="settings-button" class="flex items-center ml-2 mr-4 cursor-pointer" onclick="document.getElementById('modal').classList.contains('hidden') ? document.getElementById('modal').classList.replace('hidden', 'flex') : document.getElementById('modal').classList.replace('flex', 'hidden')">
                 <img src="/data/misc/settings-wheel.avif?version=<?= md5_file("/hdd1/warframe/data/misc/settings-wheel.avif") ?>" width="20" height="20" alt="A settings wheel icon which looks like a gear" title="<?= __("Settings") ?>">
             </div>
@@ -272,11 +272,8 @@ $db = new DB();
 
     ws.onopen = (event) => { // Do this on client opening the webpage
         let highlighterElem = document.getElementById("highlighter");
-        if (getCookie("playername") != null) {
-            var name = getCookie("playername");
-        } else {
-            var name = "";
-        }
+        const accountName = <?= json_encode($_SESSION['user']['username'] ?? '') ?>;
+        const name = accountName || getCookie("playername") || "";
         const pixelChampDifficulty = getCookie("pixelChamp") || "easy";
         let sendInfo =  {
             roomid: getCookie("roomCode"),
@@ -302,29 +299,23 @@ $db = new DB();
                 });
             } else if (messageAsJson.status == "Message") {
                 if(messageAsJson.answer){
-                    const username = "<?= isset($_SESSION['user']['username']) ? $_SESSION['user']['username'] : ''; ?>";
-                    if(username != ""){
-                        postAjax('../ajax/pixelGuesser.php', { username: username, points: (100+parseInt(messageAsJson.bonuspoints, 10)) }, function(responseText) {
+                    addChatMessage(messageAsJson.name, messageAsJson.message, messageAsJson.color, messageAsJson.answer);
+                    const loggedIn = <?= isset($_SESSION['user']['username']) ? 'true' : 'false' ?>;
+                    // Only the player who answered gets the points, not everyone in the room
+                    if(loggedIn && isFormSubmissionBlocked && ownUsername === messageAsJson.name){
+                        const earned = 100 + (parseInt(messageAsJson.bonuspoints, 10) || 0);
+                        postAjax('/ajax/pixelGuesser.php', { points: earned }, function(responseText) {
                             if (responseText === 'success') {
-                                addChatMessage(messageAsJson.name, messageAsJson.message, messageAsJson.color, messageAsJson.answer);
-                                if(ownUsername === messageAsJson.name){
-                                    let points = document.getElementById('gamePoints');
-                                    points.innerHTML = parseInt(points.innerHTML, 10)+100+parseInt(messageAsJson.bonuspoints, 10);
-                                    // Create the pointIndicator element
-                                    const pointIndicator = document.createElement('span');
-                                    pointIndicator.className = 'text-sm opacity-0 absolute text-[#00FF00] animate-moveUpAndFadeOut';
-                                    pointIndicator.textContent = '  +'+(100+parseInt(messageAsJson.bonuspoints, 10));
-                                    points.insertAdjacentElement('afterEnd', pointIndicator);
-                                    pointIndicator.addEventListener('animationend', function () {
-                                        // points.parentElement.removeChild(pointIndicator);
-                                    });
-                                }
+                                let points = document.getElementById('gamePoints');
+                                points.innerHTML = parseInt(points.innerHTML, 10) + earned;
+                                const pointIndicator = document.createElement('span');
+                                pointIndicator.className = 'text-sm opacity-0 absolute text-[#00FF00] animate-moveUpAndFadeOut';
+                                pointIndicator.textContent = '  +' + earned;
+                                points.insertAdjacentElement('afterEnd', pointIndicator);
                             } else {
                                 console.error('Error adding points');
                             }
                         });
-                    } else {
-                        addChatMessage(messageAsJson.name, messageAsJson.message, messageAsJson.color, messageAsJson.answer);
                     }
                     // Dynamically update leaderboard points
                     let leaderboardListItems = document.getElementById('leaderboardList').getElementsByTagName('li');
@@ -510,17 +501,15 @@ $db = new DB();
             <div id="bonus-bar" class="bonus-bar"></div>
             <div id='chatContainer' class='bg-darker w-full max-h-[32rem] h-full p-2 flex flex-col-reverse overflow-auto twok:text-base fullhd:text-sm'></div>
             <?php 
-            if(isset($_SESSION['user']['email'], $_SESSION['user']['username'])){ 
+            if(isset($_SESSION['user']['username'])){ 
                 echo '<div class="text-xl">'.__("Points: "); 
                 $points = $db->getPoints($_SESSION['user']['username']); 
-                if($points !== false) { 
-                    echo "<span id='gamePoints' class='font-bold'>".$points."</span>"; 
-                }
+                echo "<span id='gamePoints' class='font-bold'>".(int)$points."</span>"; 
                 echo '</div>';
             } else {
                 echo "<div class='text-xl cursor-help' x-data=\"{ showNotice: false }\" x-cloak @mouseover='showNotice = true' @mouseout='showNotice = false'>".__('Points: ')."???
                         <div class='flex justify-center gap-x-0 -mt-8' x-cloak>
-                            <span class='text-sm absolute backdrop-blur-2xl bg-black/80 p-2 rounded' x-show='showNotice' x-transition>".sprintf(__("Please %slogin%s or %sregister%s to see and save your score"), "<a href='/login' class='underline'>", "</a>", "<a href='/register' class='underline'>", "</a>")."</span>
+                            <span class='text-sm absolute backdrop-blur-2xl bg-black/80 p-2 rounded' x-show='showNotice' x-transition>".sprintf(__("Please %slogin%s or %sregister%s to see and save your score"), "<a href='/login' class='underline'>", "</a>", "<a href='https://clashscout.com/register' class='underline'>", "</a>")."</span>
                         </div></div>";
             }
             ?>
