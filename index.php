@@ -26,8 +26,6 @@ ini_set('display_errors', 1);
 ini_set('display_startup_errors', 1);
 error_reporting(E_ALL);
 
-// print_r($_SESSION);
-
 if(isset($_GET['join'])){ // Used for invite codes via ?join=roomCode
     $sanitizedRoom = filter_input(INPUT_GET, 'join', FILTER_SANITIZE_NUMBER_INT);
     if ($sanitizedRoom !== false) {
@@ -36,9 +34,9 @@ if(isset($_GET['join'])){ // Used for invite codes via ?join=roomCode
         echo '<script>window.location.href = "/";</script>';
     }
 } 
-if(isset($_COOKIE['playername'])){
-    $_SESSION['user']['name'] = $_COOKIE['playername'];
-}
+// Custom name from the settings, points are saved under it
+$playerName = trim($_COOKIE['playername'] ?? '');
+if(!isValidPlayerName($playerName)) $playerName = '';
 
 ?>
 <div class="min-h-[calc(100vh_-_90px)]">
@@ -50,42 +48,22 @@ if(isset($_COOKIE['playername'])){
 			</a>
 		</div>
         <div class="absolute right-0 flex h-16">
-            <?php if(isset($_SESSION['user']['puuid'])){ // If there is currently a user logged in && the user has a connected league account
-                if($mdb->getPlayerByPUUID($_SESSION['user']['puuid'])["success"]){
-                $headerJsonString = json_encode($mdb->getPlayerByPUUID($_SESSION['user']['puuid'])["data"]);
-                $headerJson = json_decode($headerJsonString, true);
-                }
-                $dataName = isset($_SESSION['user']['username']) ? $_SESSION['user']['username'] : '';
-            ?>
-            <div class="flex justify-center items-center px-4 mt-[3px]">
-                <?php echo '<a class="group" href="https://clashscout.com/profile/'.strtolower($headerJson["PlayerData"]["GameName"]).'/'.strtolower($headerJson["PlayerData"]["Tag"]).'">';
-                      echo '<img width="32" height="32" src="/clashapp/data/patch/'.$currentPatch.'/img/profileicon/'.$headerJson["PlayerData"]["Icon"].'.avif?version='.md5_file('/hdd1/clashapp/data/patch/'.$currentPatch.'/img/profileicon/'.$headerJson["PlayerData"]["Icon"].'.avif').'" class="align-middle mr-2.5 no-underline inline-flex" alt="A custom profile icon of a player">';
-                      echo '<p id="highlighter" data-username="'.$dataName.'" class="inline decoration-2  group-hover:underline group-hover:text-[#fff]" style="text-decoration-skip-ink: none;"><span class="text-white">'.$headerJson["PlayerData"]["GameName"].'</span></p><span class="bg-searchtitle px-1 rounded ml-1 text-sm decoration-2 group-hover:text-[#fff] text-[#9ea4bd]">#'.$headerJson["PlayerData"]["Tag"].'</span></a>'; ?>
-            </div>
-            <?php } else if(isset($_SESSION['user']['username'])){ ?>
-            <div class="flex justify-center items-center px-4 mt-[3px]">
-                <a href="https://clashscout.com/settings">
-                    <?php echo '<span id="highlighter" class="hover:text-[#fff] hover:underline decoration-2 active:text-[#ddd]" style="text-decoration-skip-ink: none;">'.$_SESSION['user']['username'].'</span></a>'; ?> 
-            </div>
+            <?php if($playerName !== ''){ ?>
+            <div class="flex justify-center items-center px-4 mt-[3px]"><?= htmlspecialchars($playerName) ?></div>
             <?php } ?>
-            <div class="w-40 bg-black/75 text-white text-center text-xs rounded-lg py-2 absolute px-3 -ml-[116px] mt-[56px] transition-opacity hidden z-30" id="identityNotice">
-                <?=__('This is your current identity and color for others. To customize it please')?> <a href='/login' class='underline'><?=__('login')?></a>.
-                <svg class="absolute text-black h-4 w-full left-0 top-full -mt-24 rotate-180" x="0px" y="0px" viewBox="0 0 255 255" xml:space="preserve"><polygon class="fill-current" points="0,0 127.5,127.5 255,0"></polygon></svg>
-            </div>
             <div id="highlighterAfter">
                 <select id="language-selector" aria-label="Language Selector" class="text-center h-8 w-28 align-middle mr-2.5 ml-2.5 text-base translate-y-2/4 bg-[#eee] text-black active:bg-[#ccc] focus:outline-none border-none" onchange="selectLang(this)">
                     <option value="en_US" <?= (!isset($_COOKIE["lang"]) || $_COOKIE["lang"] == "en_US") ? "selected disabled hidden" : ""; ?>>English</option>
                     <option value="de_DE" <?= (isset($_COOKIE["lang"]) && $_COOKIE["lang"] == "de_DE") ? "selected disabled hidden" : ""; ?>>Deutsch</option>
                 </select>
             </div>
-            <a href="<?= isset($_SESSION['user']['username']) ? '/logout' : '/login' ?>" class="flex items-center px-4 hover:underline"><?= isset($_SESSION['user']['username']) ? 'Logout' : 'Login' ?></a>
             <div id="settings-button" class="flex items-center ml-2 mr-4 cursor-pointer" onclick="document.getElementById('modal').classList.contains('hidden') ? document.getElementById('modal').classList.replace('hidden', 'flex') : document.getElementById('modal').classList.replace('flex', 'hidden')">
                 <img src="/data/misc/settings-wheel.avif?version=<?= md5_file("/hdd1/warframe/data/misc/settings-wheel.avif") ?>" width="20" height="20" alt="A settings wheel icon which looks like a gear" title="<?= __("Settings") ?>">
             </div>
             <div id="modal" class="hidden fixed items-center justify-center z-50 right-4 top-20">
                 <div class="bg-dark p-6 rounded-lg rounded-tr-none shadow-lg w-80">
                     <label for="name-input"><?=__('Custom Name');?></label>
-                    <input type="text" id="name-input" placeholder="<?=__('ExampleName123');?>" class="autofill:text-black text-black p-2 mt-2 mb-4 w-full"
+                    <input type="text" id="name-input" maxlength="22" placeholder="<?=__('ExampleName123');?>" class="autofill:text-black text-black p-2 mt-2 mb-4 w-full"
                            onkeydown="if (event.key === 'Enter') { setCookie('playername', document.getElementById('name-input').value); location.reload(); }">
                     <div class="flex justify-end space-x-2">
                         <button onclick="document.getElementById('modal').classList.replace('flex', 'hidden')"><?=__('Cancel');?></button>
@@ -271,9 +249,7 @@ $db = new DB();
     const ws = new WebSocket('wss://wfsocket.dasnerdwork.net/');
 
     ws.onopen = (event) => { // Do this on client opening the webpage
-        let highlighterElem = document.getElementById("highlighter");
-        const accountName = <?= json_encode($_SESSION['user']['username'] ?? '') ?>;
-        const name = accountName || getCookie("playername") || "";
+        const name = <?= json_encode($playerName) ?>;
         const pixelChampDifficulty = getCookie("pixelChamp") || "easy";
         let sendInfo =  {
             roomid: getCookie("roomCode"),
@@ -300,9 +276,9 @@ $db = new DB();
             } else if (messageAsJson.status == "Message") {
                 if(messageAsJson.answer){
                     addChatMessage(messageAsJson.name, messageAsJson.message, messageAsJson.color, messageAsJson.answer);
-                    const loggedIn = <?= isset($_SESSION['user']['username']) ? 'true' : 'false' ?>;
+                    const hasName = <?= $playerName !== '' ? 'true' : 'false' ?>;
                     // Only the player who answered gets the points, not everyone in the room
-                    if(loggedIn && isFormSubmissionBlocked && ownUsername === messageAsJson.name){
+                    if(hasName && isFormSubmissionBlocked && ownUsername === messageAsJson.name){
                         const earned = 100 + (parseInt(messageAsJson.bonuspoints, 10) || 0);
                         postAjax('/ajax/pixelGuesser.php', { points: earned }, function(responseText) {
                             if (responseText === 'success') {
@@ -476,11 +452,11 @@ $db = new DB();
             <h1 class="font-bold text-xl pb-2 text-center"><?= __("Leaderboard:") ?></h1>
             <ol class="list-decimal list-inside" id="leaderboardList">
                 <?php 
-                $leaderboard = $db->getTopPlayers();
+                $leaderboard = $db->getTopPlayers('warframe_scores');
                 if ($leaderboard !== false) {
                     foreach ($leaderboard as $index => $player) {
                         echo "<li class='pt-2 pb-1 border-b border-dashed border-[#21222c] flex items-center'>";
-                        echo "<div class='w-40 truncate'>" . $index+1 . ". " .  $player["username"] . "</div>";
+                        echo "<div class='w-40 truncate'>" . $index+1 . ". " .  htmlspecialchars($player["username"]) . "</div>";
                         echo "<span class='ml-auto'>(" . $player["points"] . ")</span>";
                         echo "</li>";
                     }
@@ -501,16 +477,10 @@ $db = new DB();
             <div id="bonus-bar" class="bonus-bar"></div>
             <div id='chatContainer' class='bg-darker w-full max-h-[32rem] h-full p-2 flex flex-col-reverse overflow-auto twok:text-base fullhd:text-sm'></div>
             <?php 
-            if(isset($_SESSION['user']['username'])){ 
-                echo '<div class="text-xl">'.__("Points: "); 
-                $points = $db->getPoints($_SESSION['user']['username']); 
-                echo "<span id='gamePoints' class='font-bold'>".(int)$points."</span>"; 
-                echo '</div>';
+            if($playerName !== ''){
+                echo '<div class="text-xl">'.__("Points: ")."<span id='gamePoints' class='font-bold'>".(int)$db->getPoints($playerName, 'warframe_scores')."</span></div>";
             } else {
-                echo "<div class='text-xl cursor-help' x-data=\"{ showNotice: false }\" x-cloak @mouseover='showNotice = true' @mouseout='showNotice = false'>".__('Points: ')."???
-                        <div class='flex justify-center gap-x-0 -mt-8' x-cloak>
-                            <span class='text-sm absolute backdrop-blur-2xl bg-black/80 p-2 rounded' x-show='showNotice' x-transition>".sprintf(__("Please %slogin%s or %sregister%s to see and save your score"), "<a href='/login' class='underline'>", "</a>", "<a href='https://clashscout.com/register' class='underline'>", "</a>")."</span>
-                        </div></div>";
+                echo '<div class="text-sm">'.__("Set a name in the settings at the top right (3-22 letters or numbers) to save your points")."</div>";
             }
             ?>
             <div class="flex flex-col justify-center items-center w-full">
